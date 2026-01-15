@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <style>
+        body { background: #333; color: white; font-family: sans-serif; padding: 12px; font-size: 14px; }
+        .section { margin-bottom: 15px; }
+        label { display: block; margin-bottom: 5px; color: #bbb; font-size: 12px; text-transform: uppercase; }
+        input, select, button { 
+            width: 100%; padding: 8px; margin-bottom: 10px; 
+            background: #444; border: 1px solid #555; color: white; border-radius: 4px; 
+        }
+        button { 
+            background: #0078d4; border: none; font-weight: bold; cursor: pointer; margin-top: 10px; 
+        }
+        button:hover { background: #005a9e; }
+        .hidden { display: none; }
+        #status { font-size: 11px; color: #aaa; text-align: center; }
+    </style>
+</head>
+<body>
+
+    <div id="setupArea" class="hidden">
+        <h3>Setup Gemini</h3>
+        <label>Enter Gemini API Key:</label>
+        <input type="password" id="newApiKey" placeholder="AI Studio Key...">
+        <button onclick="saveKey()">Save Key</button>
+    </div>
+
+    <div id="mainArea" class="hidden">
+        <label>Prompt</label>
+        <input type="text" id="prompt" placeholder="Ex: Describe this image...">
+
+        <label>Reference</label>
+        <select id="sourceType">
+            <option value="selection">Selection Only</option>
+            <option value="full">Full Image</option>
+        </select>
+
+        <label>Additional Context (Optional)</label>
+        <input type="text" id="extraRef" placeholder="Style, colors, etc.">
+
+        <button id="generateBtn" onclick="requestImage()">Generate Content</button>
+        
+        <div id="status">Ready</div>
+        <a href="#" onclick="clearKey()" style="color:#888; font-size:10px; display:block; margin-top:20px; text-align:center;">Change API Key</a>
+    </div>
+
+    <script>
+        // Check if key exists on load
+        const storedKey = localStorage.getItem("gemini_api_key");
+        if (storedKey) {
+            document.getElementById("mainArea").classList.remove("hidden");
+        } else {
+            document.getElementById("setupArea").classList.remove("hidden");
+        }
+
+        function saveKey() {
+            const key = document.getElementById("newApiKey").value;
+            if (key) {
+                localStorage.setItem("gemini_api_key", key);
+                location.reload(); // Refresh to show main UI
+            }
+        }
+
+        function clearKey() {
+            localStorage.removeItem("gemini_api_key");
+            location.reload();
+        }
+
+        function requestImage() {
+            const source = document.getElementById("sourceType").value;
+            document.getElementById("status").innerText = "Getting image from Photopea...";
+            
+            // Script to get image data from Photopea
+            let script = "app.activeDocument.saveToOE('png');";
+            if (source === "selection") {
+                // This copies the selection to a new doc temporarily to get just that area
+                script = "app.activeDocument.selection.copy(); app.documents.add(app.activeDocument.selection.bounds[2], app.activeDocument.selection.bounds[3], 72, 'temp', NewDocumentMode.RGB, DocumentFill.TRANSPARENT); app.activeDocument.paste(); app.activeDocument.saveToOE('png'); app.activeDocument.close();";
+            }
+            
+            window.parent.postMessage(script, "*");
+        }
+
+        // Listen for image data coming back
+        window.addEventListener("message", async (e) => {
+            if (e.data instanceof ArrayBuffer) {
+                const apiKey = localStorage.getItem("gemini_api_key");
+                const prompt = document.getElementById("prompt").value;
+                const extra = document.getElementById("extraRef").value;
+                
+                document.getElementById("status").innerText = "Thinking...";
+
+                const base64Image = btoa(String.fromCharCode(...new Uint8Array(e.data)));
+                const fullPrompt = extra ? `${prompt} (Extra context: ${extra})` : prompt;
+
+                try {
+                    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                            contents: [{
+                                parts: [
+                                    { text: fullPrompt },
+                                    { inlineData: { mimeType: "image/png", data: base64Image } }
+                                ]
+                            }]
+                        })
+                    });
+
+                    const result = await response.json();
+                    const aiText = result.candidates[0].content.parts[0].text;
+                    
+                    // Send result to Photopea as a text layer
+                    const outScript = `var l = app.activeDocument.artLayers.add(); l.kind = LayerKind.TEXT; l.textItem.contents = '${aiText.replace(/'/g, "\\'")}';`;
+                    window.parent.postMessage(outScript, "*");
+                    document.getElementById("status").innerText = "Done!";
+                } catch (err) {
+                    document.getElementById("status").innerText = "Error! Check Key.";
+                }
+            }
+        });
+    </script>
+</body>
+</html>
